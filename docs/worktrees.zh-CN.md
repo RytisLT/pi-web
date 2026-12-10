@@ -52,6 +52,12 @@ Pi Web 会把 checkout 放在：
 /Users/alex/Documents/Workspace/pi-web-worktrees/codex-worktree-help
 ```
 
+把环境变量 `PI_WEB_WORKTREE_BASE_DIR` 设为绝对路径，就是指定一个可以被多个服务共用的父目录，每个仓库仍在其下拥有自己的 `<repo 名>-worktrees` 文件夹：例如设置 `PI_WEB_WORKTREE_BASE_DIR=/srv/checkouts` 后，同一个 worktree 就在 `/srv/checkouts/pi-web-worktrees/codex-worktree-help`。设为相对路径，就是该仓库自己的文件夹，相对它的根目录解析：`PI_WEB_WORKTREE_BASE_DIR=.worktrees` 会把它放在 `/Users/alex/Documents/Workspace/pi-web/.worktrees/codex-worktree-help`，也就是 checkout 内部。修改后需要重启服务；已有的 worktree 位置不变。
+
+把 checkout 放进仓库内部，是只挂载了仓库本身的容器最常用的做法：文件夹随挂载一起走，不需要第二个挂载点，而且一个被删除的 worktree 仍能凭名字归回它的仓库，和默认放在仓库旁时一样。代价是主 checkout 会把这个文件夹看作未跟踪 —— `git status` 列出 `.worktrees/`，而在那里执行 `git add -A` 会把每个 worktree 记录成一个空的 gitlink —— 所以请把这个文件夹加进 `.gitignore` 或 `.git/info/exclude`。
+
+在容器里挂载同名的 `<repo>-worktrees` 目录仍是最接近默认的做法；而把绝对路径的 base 放在仓库之外，是唯一一种已删除的 worktree 无法凭名字归回仓库的布局：那些会话会作为一个独立项目分组。只要 checkout 还在，各种布局下的分组都正确。
+
 如果这个 branch 已存在，Pi Web 会为它添加 worktree。如果 branch 不存在，Pi Web 会从当前 `HEAD` 创建这个 branch。
 
 ## 删除 Worktree

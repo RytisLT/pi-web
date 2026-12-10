@@ -1,7 +1,7 @@
 import { execFile } from "child_process";
 import { existsSync, mkdirSync, readFileSync, realpath, realpathSync } from "fs";
 import { access, lstat } from "fs/promises";
-import { basename, dirname, join, resolve } from "path";
+import { basename, dirname, isAbsolute, join, normalize, resolve, sep } from "path";
 import { promisify } from "util";
 import { allowFileRoot } from "./allowed-roots";
 import { projectGitEnvironment } from "./git-environment";
@@ -156,6 +156,11 @@ function checkInferredRepo(repoRoot: string): Promise<string | null> {
   return task;
 }
 
+// pi-web's own worktree folders: `<repo>-worktrees` beside the repository, or the
+// folder it names inside one. Both are read back from the name alone below.
+const WORKTREE_BASE_SUFFIX = "-worktrees";
+const IN_REPO_WORKTREE_DIR = ".worktrees";
+
 async function inferRemovedWorktreeAsync(cwd: string): Promise<ProjectInfo | null> {
   const repoRoot = removedWorktreeRepo(cwd);
   const projectRoot = repoRoot && await checkInferredRepo(repoRoot);
@@ -164,19 +169,43 @@ async function inferRemovedWorktreeAsync(cwd: string): Promise<ProjectInfo | nul
 
 function removedWorktreeRepo(cwd: string): string | null {
   const parent = dirname(cwd);
-  return parent.endsWith("-worktrees") ? parent.slice(0, -"-worktrees".length) || null : null;
+  if (parent.endsWith(WORKTREE_BASE_SUFFIX)) return parent.slice(0, -WORKTREE_BASE_SUFFIX.length) || null;
+  // A base inside the repository: the repository is the folder holding it. `.worktrees` is
+  // recognized with the setting unset too, so sessions from it survive the operator changing
+  // the value; a configured relative folder is recognized while it is set.
+  const configured = configuredRelativeWorktreeBase();
+  for (const name of configured ? [configured, IN_REPO_WORKTREE_DIR] : [IN_REPO_WORKTREE_DIR]) {
+    const suffix = join(sep, name);
+    if (parent.endsWith(suffix)) return parent.slice(0, -suffix.length) || null;
+  }
+  return null;
 }
 
 /**
- * addWorktree() places worktrees in `<repoRoot>-worktrees/<dir>`. When such a
- * directory no longer exists (worktree removed), group its sessions back
- * under the main repo instead of letting them dangle as a phantom project.
+ * `PI_WEB_WORKTREE_BASE_DIR` when it names a folder inside each repository, normalized to
+ * platform separators. Null for an absolute parent (its repositories are not named by it, so
+ * the folder above cannot be read back) and for a path climbing out of the repository.
+ */
+function configuredRelativeWorktreeBase(
+  rawValue: string | undefined = process.env.PI_WEB_WORKTREE_BASE_DIR,
+): string | null {
+  const configured = rawValue?.trim();
+  if (!configured || isAbsolute(configured)) return null;
+  const relative = normalize(configured);
+  if (relative === "." || relative === ".." || relative.startsWith(`..${sep}`)) return null;
+  return relative;
+}
+
+/**
+ * The repository behind a checkout `addWorktree()` made and that no longer exists: group
+ * its sessions back under the repository instead of letting them dangle as a phantom project.
  * The dir name is the sanitized branch name — close enough for display.
  *
- * Inference is by that naming convention and a sibling that is a repository
+ * Inference is by that naming convention and the folder it names being a repository
  * (`<repoRoot>/.git`, or a bare clone), never by `git worktree list`: `git worktree remove`
  * deletes the directory *and* its admin entry, so nothing survives to ask. It names one
- * folder and nothing else — the parent of the cwd with a `-worktrees` suffix stripped.
+ * folder and nothing else: the cwd's parent, with a `-worktrees` suffix stripped, or — for
+ * a base inside the repository — the repository holding that folder.
  * `/api/models`, which answers *for* such a cwd, takes the repo as just another cwd and
  * re-checks it against the allowed roots itself. `resolveProject()` asks the same
  * question without blocking (`inferRemovedWorktreeAsync()`).
@@ -393,6 +422,47 @@ export async function isWorktreeRoot(cwd: string): Promise<boolean | null> {
   }
 }
 
+/**
+ * The directory a repository's linked checkouts go into: `<repoRoot>-worktrees`,
+ * beside the repository, unless `PI_WEB_WORKTREE_BASE_DIR` says otherwise.
+ *
+ * An absolute value names a parent directory, for a server that cannot put a
+ * checkout beside its repositories — chiefly one in a container with only the
+ * repository mounted, where `<repo>-worktrees` falls outside the mount: git
+ * writes the checkout into the container's own filesystem while its admin entry
+ * stays in `<repo>/.git/worktrees`, so the host is left with a worktree record
+ * that has no folder, and the next attempt there reports
+ * `branch_worktree_missing`. The value names a parent, never the checkout
+ * folder: every repository keeps its own `<name>-worktrees` inside it, so
+ * several sharing one base cannot collide, and a base beside the repository
+ * changes nothing else — `removedWorktreeRepo()` reads that last folder's
+ * `-worktrees` suffix back into the repository, which is how a gone checkout's
+ * sessions keep grouping under the project. A base elsewhere breaks only that
+ * lookup, so a gone checkout groups as a project of its own, as any worktree
+ * made outside the convention does; while it stands, git answers its project.
+ *
+ * A relative value names that repository's own folder, resolved against its
+ * root and not the server's cwd, which differs between a terminal,
+ * `npm run dev` and a service manager. `.worktrees` therefore keeps the
+ * checkouts inside the checkout, which a container with only the repository
+ * mounted can see with no second mount, and whose repository a gone checkout
+ * still names (`removedWorktreeRepo()` strips the folder, one level up). Its
+ * cost is that the parent checkout sees the folder as untracked, and `git add
+ * -A` there would stage each worktree as a gitlink, so the operator is asked to
+ * ignore it — see docs/worktrees.md.
+ */
+export function resolveWorktreeBaseDir(
+  repoRoot: string,
+  rawValue: string | undefined = process.env.PI_WEB_WORKTREE_BASE_DIR,
+): string {
+  const configured = rawValue?.trim();
+  if (configured) {
+    if (isAbsolute(configured)) return join(configured, `${basename(resolve(repoRoot))}-worktrees`);
+    return resolve(repoRoot, configured);
+  }
+  return `${resolve(repoRoot)}-worktrees`;
+}
+
 function sanitizeBranchForDir(branch: string): string {
   return branch.replace(/[\/\\:*?"<>|\s]+/g, "-").replace(/^-+|-+$/g, "");
 }
@@ -423,7 +493,7 @@ export async function addWorktree(cwd: string, branch: string): Promise<{ path: 
   // Missing entries too: a deleted folder's entry still holds the branch.
   const holder = (await listRegisteredWorktrees(repoRoot)).find((worktree) => worktree.branch === trimmed);
   if (holder) throw new WorktreeBranchInUseError(trimmed, holder.path, holder.missing);
-  const baseDir = `${resolve(repoRoot)}-worktrees`;
+  const baseDir = resolveWorktreeBaseDir(repoRoot);
   const worktreePath = join(baseDir, dirName);
   if (existsSync(worktreePath)) {
     throw new Error(`Directory already exists: ${worktreePath}`);

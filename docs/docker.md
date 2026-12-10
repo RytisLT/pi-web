@@ -37,6 +37,7 @@ Other useful optional mounts, depending on your setup:
 
 - `~/.agents/skills` to `/home/node/.agents/skills` (read-only if skills are only consumed; read/write if you install/manage global skills in the container).
 - A host project folder to the same absolute path inside the container.
+- The `<project>-worktrees` folder beside a mounted project, if you create worktrees in it (see Worktrees of a mounted repository).
 - Additional project directories to their corresponding container paths if sessions/worktrees use them.
 
 Project-local configuration such as `.pi/` and `.agents/` is already included when its project directory is bind-mounted. If you use the default new-session folder (`/home/node/pi-cwd/YYYYMMDD`), mount a separate persistent volume there too, or select a mounted workspace as the session cwd.
@@ -53,6 +54,19 @@ WORKSPACE_CONTAINER_DIR=/home/alice/src/project
 The paths that existed on the host when the sessions were created must be mounted into the container. Paths are not rewritten when sessions are imported.
 
 For Podman on SELinux hosts, bind mounts may need a `:Z` label suffix. Rootless Podman/Docker bind mounts also need permissions that let UID 1000 (the image's `node` user) access the files; adjust host ownership or use your engine's user-namespace mapping as appropriate.
+
+### Worktrees of a mounted repository
+
+Pi Web creates a new worktree beside its repository, at `<repo>-worktrees/<branch>` (see [worktrees.md](worktrees.md)). When the container mounts only the repository, that folder falls outside the mount: the checkout lands in the container's own filesystem while Git's record of it stays in `<repo>/.git/worktrees`, so the host sees a worktree whose folder is gone, and the checkout itself is lost when the container is recreated. Three ways to keep it:
+
+- Set `PI_WEB_WORKTREE_BASE_DIR=.worktrees`, which puts the checkouts in `<repo>/.worktrees/` and so inside the mount you already have. That folder is untracked in the main checkout — `git status` lists it, and `git add -A` there would record each worktree as an empty gitlink — so add it to the repository's `.gitignore` or `.git/info/exclude`.
+
+  ```yaml
+        - ${WORKSPACE_DIR}-worktrees:${WORKSPACE_CONTAINER_DIR}-worktrees
+  ```
+
+  Create the host folder yourself and let UID 1000 (the image's `node` user) write it; otherwise the engine creates it owned by root and worktree creation fails.
+- Or pass `PI_WEB_WORKTREE_BASE_DIR` as an absolute directory inside a persistent mount, shared by several repositories. Each repository keeps its own `<repo name>-worktrees` folder inside it. This costs one thing: Pi Web recognizes a removed worktree's repository by that folder's `-worktrees` suffix beside the repository, so with the base elsewhere, sessions started in a removed worktree group as a project of their own instead of under the repository.
 
 ## Environment variables
 
@@ -88,6 +102,7 @@ Then set `PI_WEB_APP_NAME=Work Pi` in `.env` and run `docker compose up -d` to r
 - `PI_WEB_PUSH_SUBJECT`: optional Web Push VAPID subject.
 - `GITHUB_TOKEN` or `GH_TOKEN`: optional GitHub API token used by skill update checks; `SKILLS_API_URL` overrides the skills service base URL.
 - `PI_WEB_PERF`, `PI_WEB_SSE_BACKLOG_LIMIT_BYTES`: performance diagnostics / SSE backpressure tuning.
+- `PI_WEB_WORKTREE_BASE_DIR`: where Pi Web puts the worktree folders it creates — a relative folder of each repository (`.worktrees`), or an absolute parent holding one `<repo name>-worktrees` per repository; see Worktrees of a mounted repository.
 
 Refer to the Configuration section of the main README for option defaults and validation details. Never bake passwords or provider tokens into the image.
 

@@ -52,6 +52,12 @@ and you create branch `codex/worktree-help`, the worktree is created under:
 /Users/alex/Documents/Workspace/pi-web-worktrees/codex-worktree-help
 ```
 
+Set `PI_WEB_WORKTREE_BASE_DIR` to put those folders elsewhere. An absolute value names a parent directory that several servers can share, and each repository still keeps its own `<repo name>-worktrees` inside it: with `PI_WEB_WORKTREE_BASE_DIR=/srv/checkouts`, the same worktree is `/srv/checkouts/pi-web-worktrees/codex-worktree-help`. A relative value names that repository's own folder, resolved against its root, so `PI_WEB_WORKTREE_BASE_DIR=.worktrees` puts it at `/Users/alex/Documents/Workspace/pi-web/.worktrees/codex-worktree-help`, inside the checkout. Restart the server after changing it; existing worktrees stay where they are.
+
+Putting the checkouts inside the repository is the usual answer for a Pi Web in a container that mounts only the repository: the folder travels with the mount, no second mount is needed, and a *removed* worktree still names its repository, exactly as the default beside it does. The cost is that the main checkout sees the folder as untracked — `git status` lists `.worktrees/`, and `git add -A` there would record each worktree as an empty gitlink — so add the folder to `.gitignore` or `.git/info/exclude`.
+
+Mounting a sibling named `<repo>-worktrees` stays closest to the default, and an absolute base outside the repository is the one layout where a *removed* worktree cannot be traced back by name: those sessions group as a project of their own. While a checkout stands, sessions group correctly in every layout.
+
 If the branch already exists, Pi Web adds a worktree for that branch. If it does not exist, Pi Web creates the branch from the current `HEAD`.
 
 ## Removing a Worktree

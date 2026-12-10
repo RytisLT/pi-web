@@ -64,6 +64,7 @@ pi-web update [--check] # 更新全局 npm 安装
 | `PI_WEB_SKIP_VERSION_CHECK=1` | 关闭 Pi Web 的更新检查 | 未设置 |
 | `PI_WEB_ALLOWED_HOSTS` | 额外允许的代理或自定义主机名，多个值用逗号分隔，必须精确匹配 | 未设置 |
 | `PI_WEB_FRAME_ANCESTORS` | 允许用 iframe 嵌入 Pi Web 的其他来源，多个值用逗号分隔，写法同 CSP 来源，例如 `https://portal.example` 或 `http://localhost:*` | 仅限同源 |
+| `PI_WEB_WORKTREE_BASE_DIR` | 新建 worktree 放在哪里：相对路径就是该仓库自己的文件夹（如 `.worktrees`）；绝对路径就是一个父目录，每个仓库在其下拥有自己的 `<repo 名>-worktrees` 文件夹，适用于无法在仓库旁写入的服务（典型是只挂载了仓库本身的容器） | 各仓库旁边 |
 | `PI_WEB_PASSWORD` | 启用浏览器密码登录；API 客户端可使用用户名为 `pi` 的 Basic Auth | 不启用认证 |
 | `PI_WEB_IDLE_TIMEOUT_MS` | 会话空闲超时，单位毫秒，最大 `2147483647`；`0` 表示不因空闲关闭会话；无效或超出范围的值使用默认值 | `600000`（10 分钟） |
 | `PI_WEB_SHUTDOWN_DEADLINE_MS` | 关闭会话时留给扩展处理 `session_shutdown` 的时间，到时仍会释放会话；单位毫秒，最大 `2147483647`；`0`、无效或超出范围的值使用默认值 | `5000`（5 秒） |
